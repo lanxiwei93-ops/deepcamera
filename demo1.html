@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>DoG vs LoG 可视化（Blob 响应）</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Arial; margin: 16px; color:#111; }
+    h2 { margin: 0 0 8px; }
+    .hint { color:#444; line-height: 1.6; max-width: 1100px; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-start; margin-top: 12px; }
+    .card { border:1px solid #ddd; border-radius:14px; padding:12px; }
+    canvas { border-radius:12px; background:#f6f6f6; }
+    .controls { display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
+    label { display:flex; gap:8px; align-items:center; }
+    input[type="range"] { width: 220px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono"; }
+    .grid { display:grid; grid-template-columns: repeat(3, minmax(240px, 1fr)); gap:12px; width: 1100px; max-width: 100%; }
+    .cap { font-size: 13px; color:#333; margin-top:6px; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; background:#f0f0f0; font-size:12px; }
+    .small { font-size: 13px; color:#444; }
+    .kv { display:grid; grid-template-columns: 160px 1fr; gap: 6px 10px; }
+    .warn { color:#7a3; }
+  </style>
+</head>
+<body>
+  <h2>DoG / LoG 可视化：它们都是“找 blob（斑点）”的响应</h2>
+  <div class="hint">
+    <div>
+      <span class="pill">DoG</span> = G(σ2)*I − G(σ1)*I：两张不同模糊程度的图相减（带通）。
+      <span class="pill">LoG</span> = ∇²(G(σ)*I)：先高斯平滑再做拉普拉斯（二阶导）。
+    </div>
+    <div>
+      共同点：都对“中心 vs 周围”的局部结构敏感，适合找 blob；都会在 (x,y,σ) 上找局部极值作为关键点（SIFT 用 DoG）。
+    </div>
+    <div>
+      差异：DoG 用两次模糊的差分近似 LoG（更快）；LoG 更“直接”但卷积核更贵。跨尺度比较时常用 <span class="pill">σ² 归一化</span>（可开关）。
+    </div>
+  </div>
+
+  <div class="row card">
+    <div class="controls">
+      <label>σ1 <span class="mono" id="s1v">1.2</span>
+        <input id="s1" type="range" min="0.6" max="6.0" step="0.1" value="1.2">
+      </label>
+      <label>σ2 <span class="mono" id="s2v">2.0</span>
+        <input id="s2" type="range" min="0.7" max="8.0" step="0.1" value="2.0">
+      </label>
+      <label>LoG 的 σ <span class="mono" id="slogv">1.6</span>
+        <input id="slog" type="range" min="0.6" max="8.0" step="0.1" value="1.6">
+      </label>
+
+      <label><input id="norm" type="checkbox" checked> 使用 σ² 归一化（更公平的“强度”）</label>
+      <label><input id="invert" type="checkbox"> 反相显示（看符号更直观）</label>
+      <button id="reset">重置</button>
+    </div>
+    <div class="small">
+      <span class="warn">提示：</span>让 σ2 ≈ 1.6·σ1（常见经验）时，DoG 更像 LoG。把 σ 调大，你会看到响应偏向更“大”的 blob。
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <strong>原图（合成场景）</strong><br>
+      <canvas id="c0" width="320" height="240"></canvas>
+      <div class="cap">包含：亮 blob、暗 blob、边缘、棋盘格（角点很多但不一定是 blob）</div>
+    </div>
+
+    <div class="card">
+      <strong>DoG 响应（σ2 模糊 − σ1 模糊）</strong><br>
+      <canvas id="cdog" width="320" height="240"></canvas>
+      <div class="cap">亮斑/暗斑会给出相反符号（显示时用灰度映射）。</div>
+    </div>
+
+    <div class="card">
+      <strong>LoG 响应（∇²(G(σ)*I)）</strong><br>
+      <canvas id="clog" width="320" height="240"></canvas>
+      <div class="cap">LoG 更“直接”的二阶结构响应；DoG 是它的高效近似。</div>
+    </div>
+
+    <div class="card">
+      <strong>G(σ1)*I（DoG 的小 σ 模糊）</strong><br>
+      <canvas id="c1" width="320" height="240"></canvas>
+      <div class="cap">小 σ：保留更多细节，噪声也更多。</div>
+    </div>
+
+    <div class="card">
+      <strong>G(σ2)*I（DoG 的大 σ 模糊）</strong><br>
+      <canvas id="c2" width="320" height="240"></canvas>
+      <div class="cap">大 σ：更平滑，结构变“粗”。</div>
+    </div>
+
+    <div class="card">
+      <strong>差异解释（读数）</strong>
+      <div class="kv" style="margin-top:10px;">
+        <div class="small">DoG 强度（|min|max）</div><div class="mono" id="dogRange">-</div>
+        <div class="small">LoG 强度（|min|max）</div><div class="mono" id="logRange">-</div>
+        <div class="small">当前参数</div><div class="mono" id="params">-</div>
+      </div>
+      <hr style="border:none;border-top:1px solid #eee;margin:12px 0;">
+      <div class="small">
+        你应该观察到：<br>
+        1) 在“圆形斑点”的中心附近，DoG/LoG 都会出现明显响应；<br>
+        2) 纯边缘也会响应，但形态不同（更像一条带状的正负分布）；<br>
+        3) σ 变大时，更偏向检测更大的 blob；<br>
+        4) σ² 归一化开启后，不同 σ 的强度更可比（找尺度极值更合理）。
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ---------- DOM ----------
+  const c0 = document.getElementById('c0');
+  const c1 = document.getElementById('c1');
+  const c2 = document.getElementById('c2');
+  const cdog = document.getElementById('cdog');
+  const clog = document.getElementById('clog');
+
+  const ctx0 = c0.getContext('2d', { willReadFrequently: true });
+  const ctx1 = c1.getContext('2d', { willReadFrequently: true });
+  const ctx2 = c2.getContext('2d', { willReadFrequently: true });
+  const ctxDog = cdog.getContext('2d', { willReadFrequently: true });
+  const ctxLog = clog.getContext('2d', { willReadFrequently: true });
+
+  const s1 = document.getElementById('s1');
+  const s2 = document.getElementById('s2');
+  const slog = document.getElementById('slog');
+  const s1v = document.getElementById('s1v');
+  const s2v = document.getElementById('s2v');
+  const slogv = document.getElementById('slogv');
+  const norm = document.getElementById('norm');
+  const invert = document.getElementById('invert');
+  const reset = document.getElementById('reset');
+
+  const dogRange = document.getElementById('dogRange');
+  const logRange = document.getElementById('logRange');
+  const params = document.getElementById('params');
+
+  const W = c0.width, H = c0.height;
+
+  // ---------- Utils ----------
+  function clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
+
+  function drawSynthetic() {
+    ctx0.clearRect(0,0,W,H);
+
+    // 背景
+    const g = ctx0.createLinearGradient(0,0,W,H);
+    g.addColorStop(0,'#f2f2f2');
+    g.addColorStop(1,'#eaeaea');
+    ctx0.fillStyle = g;
+    ctx0.fillRect(0,0,W,H);
+
+    // 亮 blob（白圆）
+    ctx0.fillStyle = '#ffffff';
+    ctx0.beginPath(); ctx0.arc(85, 80, 18, 0, Math.PI*2); ctx0.fill();
+
+    // 暗 blob（黑圆）
+    ctx0.fillStyle = '#111111';
+    ctx0.beginPath(); ctx0.arc(240, 70, 14, 0, Math.PI*2); ctx0.fill();
+
+    // 斜边缘（带状）
+    ctx0.strokeStyle = '#111';
+    ctx0.lineWidth = 10;
+    ctx0.beginPath(); ctx0.moveTo(10, 210); ctx0.lineTo(220, 120); ctx0.stroke();
+
+    // 棋盘格（很多角点，不一定“圆形 blob”）
+    const ox=210, oy=140, cell=14, cols=6, rows=6;
+    for(let r=0;r<rows;r++){
+      for(let c=0;c<cols;c++){
+        ctx0.fillStyle = ((r+c)%2===0) ? '#202020' : '#d6d6d6';
+        ctx0.fillRect(ox+c*cell, oy+r*cell, cell, cell);
+      }
+    }
+
+    // 文本标注
+    ctx0.fillStyle = '#333';
+    ctx0.font = '13px system-ui, -apple-system, Segoe UI, Arial';
+    ctx0.fillText('亮 blob', 60, 110);
+    ctx0.fillText('暗 blob', 215, 40);
+    ctx0.fillText('边缘', 120, 165);
+    ctx0.fillText('棋盘格', 230, 135);
+  }
+
+  function getGrayFromCanvas(ctx) {
+    const img = ctx.getImageData(0,0,W,H);
+    const g = new Float32Array(W*H);
+    const d = img.data;
+    for(let i=0,j=0;i<d.length;i+=4,j++){
+      g[j] = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
+    }
+    return { gray: g, img };
+  }
+
+  function putGrayToCanvas(ctx, gray) {
+    const out = ctx.createImageData(W,H);
+    for(let i=0;i<gray.length;i++){
+      const v = clamp(gray[i], 0, 255);
+      const k = i*4;
+      out.data[k] = v; out.data[k+1]=v; out.data[k+2]=v; out.data[k+3]=255;
+    }
+    ctx.putImageData(out, 0, 0);
+  }
+
+  // 可视化响应：把 float 响应映射到 0..255（中心 128 表示 0）
+  function putResponseToCanvas(ctx, resp, inv=false) {
+    let mn=Infinity, mx=-Infinity;
+    for (let i=0;i<resp.length;i++){ const v=resp[i]; if(v<mn) mn=v; if(v>mx) mx=v; }
+    // 用对称范围，保证正负都能看到
+    const a = Math.max(Math.abs(mn), Math.abs(mx)) || 1;
+    const out = ctx.createImageData(W,H);
+    for(let i=0;i<resp.length;i++){
+      let v = resp[i];
+      if (inv) v = -v;
+      // 映射：-a -> 0, 0 -> 128, +a -> 255
+      const p = clamp(Math.round(128 + 127*(v/a)), 0, 255);
+      const k=i*4;
+      out.data[k]=p; out.data[k+1]=p; out.data[k+2]=p; out.data[k+3]=255;
+    }
+    ctx.putImageData(out,0,0);
+    return { mn, mx, a };
+  }
+
+  // ---------- Gaussian blur (separable) ----------
+  function gaussianKernel1D(sigma) {
+    const r = Math.max(1, Math.ceil(3*sigma));
+    const size = 2*r + 1;
+    const k = new Float32Array(size);
+    const s2 = sigma*sigma;
+    let sum = 0;
+    for(let i=-r;i<=r;i++){
+      const v = Math.exp(-(i*i)/(2*s2));
+      k[i+r] = v;
+      sum += v;
+    }
+    for(let i=0;i<size;i++) k[i] /= sum;
+    return { k, r };
+  }
+
+  function convolve1DHorizontal(src, k, r) {
+    const dst = new Float32Array(W*H);
+    for(let y=0;y<H;y++){
+      const row = y*W;
+      for(let x=0;x<W;x++){
+        let s=0;
+        for(let i=-r;i<=r;i++){
+          const xx = clamp(x+i, 0, W-1);
+          s += src[row+xx] * k[i+r];
+        }
+        dst[row+x]=s;
+      }
+    }
+    return dst;
+  }
+
+  function convolve1DVertical(src, k, r) {
+    const dst = new Float32Array(W*H);
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        let s=0;
+        for(let i=-r;i<=r;i++){
+          const yy = clamp(y+i, 0, H-1);
+          s += src[yy*W + x] * k[i+r];
+        }
+        dst[y*W + x]=s;
+      }
+    }
+    return dst;
+  }
+
+  function gaussianBlur(src, sigma) {
+    const { k, r } = gaussianKernel1D(sigma);
+    const tmp = convolve1DHorizontal(src, k, r);
+    const out = convolve1DVertical(tmp, k, r);
+    return out;
+  }
+
+  // ---------- LoG: Laplacian on blurred image ----------
+  // 用离散拉普拉斯核对（已高斯平滑的）图像做二阶导近似
+  function laplacian(src) {
+    const out = new Float32Array(W*H);
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        const c  = src[y*W + x];
+        const l  = src[y*W + clamp(x-1,0,W-1)];
+        const r  = src[y*W + clamp(x+1,0,W-1)];
+        const u  = src[clamp(y-1,0,H-1)*W + x];
+        const d  = src[clamp(y+1,0,H-1)*W + x];
+        // 4邻域拉普拉斯：∇²f ≈ (l+r+u+d - 4c)
+        out[y*W + x] = (l + r + u + d) - 4*c;
+      }
+    }
+    return out;
+  }
+
+  // ---------- Main update ----------
+  function update() {
+    // read params
+    const sigma1 = parseFloat(s1.value);
+    let sigma2 = parseFloat(s2.value);
+    const sigLog = parseFloat(slog.value);
+
+    // keep sigma2 > sigma1
+    if (sigma2 <= sigma1 + 0.05) {
+      sigma2 = sigma1 + 0.1;
+      s2.value = sigma2.toFixed(1);
+    }
+
+    s1v.textContent = sigma1.toFixed(1);
+    s2v.textContent = sigma2.toFixed(1);
+    slogv.textContent = sigLog.toFixed(1);
+
+    params.textContent = `σ1=${sigma1.toFixed(1)}, σ2=${sigma2.toFixed(1)}, σ(LoG)=${sigLog.toFixed(1)}, norm=${norm.checked}`;
+
+    // get grayscale original
+    drawSynthetic();
+    const { gray } = getGrayFromCanvas(ctx0);
+
+    // blur
+    const b1 = gaussianBlur(gray, sigma1);
+    const b2 = gaussianBlur(gray, sigma2);
+
+    // show blurred (as grayscale image)
+    putGrayToCanvas(ctx1, b1);
+    putGrayToCanvas(ctx2, b2);
+
+    // DoG
+    const dog = new Float32Array(W*H);
+    for(let i=0;i<dog.length;i++) dog[i] = b2[i] - b1[i];
+
+    // LoG: blur then laplacian
+    const bl = gaussianBlur(gray, sigLog);
+    const log = laplacian(bl);
+
+    // sigma^2 normalization (common for scale comparability)
+    if (norm.checked) {
+      const nDog = (sigma2*sigma2);      // 近似：用大σ那层的尺度（也有人用 σ1σ2 或中值，这里演示用 σ2²）
+      const nLog = (sigLog*sigLog);
+      for(let i=0;i<dog.length;i++) dog[i] *= nDog;
+      for(let i=0;i<log.length;i++) log[i] *= nLog;
+    }
+
+    // visualize responses
+    const inv = invert.checked;
+    const dr = putResponseToCanvas(ctxDog, dog, inv);
+    const lr = putResponseToCanvas(ctxLog, log, inv);
+
+    dogRange.textContent = `min=${dr.mn.toFixed(2)}  max=${dr.mx.toFixed(2)}  (映射范围≈±${dr.a.toFixed(2)})`;
+    logRange.textContent = `min=${lr.mn.toFixed(2)}  max=${lr.mx.toFixed(2)}  (映射范围≈±${lr.a.toFixed(2)})`;
+  }
+
+  // ---------- events ----------
+  [s1,s2,slog,norm,invert].forEach(el => el.addEventListener('input', update));
+  reset.addEventListener('click', () => {
+    s1.value = "1.2";
+    s2.value = "2.0";
+    slog.value = "1.6";
+    norm.checked = true;
+    invert.checked = false;
+    update();
+  });
+
+  update();
+})();
+</script>
+</body>
+</html>

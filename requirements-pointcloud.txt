@@ -1,0 +1,3 @@
+# Point cloud persistence dependency.
+# License note: plyfile is GPLv3.
+plyfile>=1.1.2,<2.0

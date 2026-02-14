@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+
+# Virtual envs
+.venv/
+.venv312/
+venv/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Native extension outputs
+analysis/cv2/native/*.pyd
+analysis/cv2/native/build/
+
+# Runtime outputs
+stream_runtime/
+
+# Large local toolchains / binaries
+third_party/
+opencv_build_*/
+analysis/depth/dfm/opencv-4.12.0-windows/
+analysis/depth/dfm/opencv-4.12.0-windows.exe
+opencv/
+opencv_contrib/
+
+# Local test media
+OPT.mp4

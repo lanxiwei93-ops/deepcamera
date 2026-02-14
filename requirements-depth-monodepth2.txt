@@ -1,0 +1,6 @@
+# Monodepth2 runtime dependencies.
+# Use a torch/torchvision pair compatible with your CUDA runtime.
+opencv-python>=4.8,<5.0
+cryptography>=42,<47
+torch>=2.2,<3.0
+torchvision>=0.17,<1.0
